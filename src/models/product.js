@@ -71,7 +71,8 @@ function createProduct(data) {
     price: data.price,
     stock: data.stock || 0,
     status: data.status || 'active',
-    createdAt: new Date()
+    createdAt: new Date(),
+    archivedAt: null
   };
 
   products.set(product.id, product);
@@ -79,7 +80,7 @@ function createProduct(data) {
 }
 
 function findAll(filters = {}) {
-  let result = Array.from(products.values());
+  let result = Array.from(products.values()).filter(p => p.archivedAt === null);
 
   if (filters.category) {
     result = result.filter(p => p.category === filters.category);
@@ -97,11 +98,14 @@ function findAll(filters = {}) {
     result = result.filter(p => p.price <= filters.maxPrice);
   }
 
+  if (filters.inStock === true) {
+    result = result.filter(p => p.stock > 0);
+  }
+
   if (filters.search) {
     const searchLower = filters.search.toLowerCase();
     result = result.filter(p =>
       p.name.toLowerCase().includes(searchLower) ||
-      p.sku.toLowerCase().includes(searchLower) ||
       p.description.toLowerCase().includes(searchLower)
     );
   }
@@ -110,7 +114,11 @@ function findAll(filters = {}) {
 }
 
 function findById(id) {
-  return products.get(id) || null;
+  const product = products.get(id);
+  if (!product || product.archivedAt !== null) {
+    return null;
+  }
+  return product;
 }
 
 function findBySku(sku) {
@@ -119,7 +127,7 @@ function findBySku(sku) {
 
 function updateProduct(id, patch) {
   const product = products.get(id);
-  if (!product) {
+  if (!product || product.archivedAt !== null) {
     return null;
   }
 
@@ -145,7 +153,23 @@ function updateProduct(id, patch) {
 }
 
 function deleteProduct(id) {
-  return products.delete(id);
+  const product = products.get(id);
+  if (!product || product.archivedAt !== null) {
+    return false;
+  }
+  product.archivedAt = new Date();
+  products.set(id, product);
+  return true;
+}
+
+function restoreProduct(id) {
+  const product = products.get(id);
+  if (!product || product.archivedAt === null) {
+    return null;
+  }
+  product.archivedAt = null;
+  products.set(id, product);
+  return product;
 }
 
 export const productModel = {
@@ -154,5 +178,6 @@ export const productModel = {
   findBySku,
   create: createProduct,
   update: updateProduct,
-  delete: deleteProduct
+  delete: deleteProduct,
+  restore: restoreProduct
 };
