@@ -1,11 +1,28 @@
 import { productModel } from '../models/product.js';
 import { catchAsync } from '../middleware/catchAsync.js';
 
+/**
+ * Standardized API response format.
+ * @param {boolean} success - Whether the request succeeded.
+ * @param {*} [data=null] - Response payload on success.
+ * @param {string} [error=null] - Error message on failure.
+ * @returns {{success: boolean, data: *, error: string}} Formatted response object.
+ */
 function createResponse(success, data = null, error = null) {
   return { success, data, error };
 }
 
-export const getProducts = catchAsync(async (req, res) => {
+/**
+ * GET /products - List products with optional filters.
+ * @param {import("express").Request} req - Express request object.
+ * @param {import("express").Response} res - Express response object.
+ * @param {import("express").NextFunction} next - Express next middleware function.
+ * @returns {Promise<void>} Responds with JSON array of products.
+ * @status 200 - Success, returns array of products (possibly empty).
+ * @status 400 - Invalid query parameters (e.g., non-numeric minPrice/maxPrice, invalid category).
+ * @status 500 - Server error (handled by catchAsync/errorHandler).
+ */
+export const getProducts = catchAsync(async (req, res, next) => {
   const filters = {
     category: req.query.category,
     status: req.query.status,
@@ -19,7 +36,17 @@ export const getProducts = catchAsync(async (req, res) => {
   res.json(createResponse(true, products));
 });
 
-export const getProductById = catchAsync(async (req, res) => {
+/**
+ * GET /products/:id - Get a single product by ID.
+ * @param {import("express").Request} req - Express request object (params.id required).
+ * @param {import("express").Response} res - Express response object.
+ * @param {import("express").NextFunction} next - Express next middleware function.
+ * @returns {Promise<void>} Responds with JSON product object.
+ * @status 200 - Success, returns product.
+ * @status 404 - Product not found or archived.
+ * @status 500 - Server error (handled by catchAsync/errorHandler).
+ */
+export const getProductById = catchAsync(async (req, res, next) => {
   const product = productModel.findById(req.params.id);
   if (!product) {
     return res.status(404).json(createResponse(false, null, 'Product not found'));
@@ -27,12 +54,33 @@ export const getProductById = catchAsync(async (req, res) => {
   res.json(createResponse(true, product));
 });
 
-export const createProduct = catchAsync(async (req, res) => {
+/**
+ * POST /products - Create a new product.
+ * @param {import("express").Request} req - Express request object (body: name, sku, price, description?, category?, stock?, status?).
+ * @param {import("express").Response} res - Express response object.
+ * @param {import("express").NextFunction} next - Express next middleware function.
+ * @returns {Promise<void>} Responds with JSON created product.
+ * @status 201 - Success, returns created product with id and createdAt.
+ * @status 400 - Validation error (missing required fields, invalid price, invalid enum, duplicate SKU).
+ * @status 500 - Server error (handled by catchAsync/errorHandler).
+ */
+export const createProduct = catchAsync(async (req, res, next) => {
   const product = productModel.create(req.body);
   res.status(201).json(createResponse(true, product));
 });
 
-export const updateProduct = catchAsync(async (req, res) => {
+/**
+ * PATCH /products/:id - Update a product (partial update).
+ * @param {import("express").Request} req - Express request object (params.id required, body: allowed fields: name, sku, description, category, price, stock, status).
+ * @param {import("express").Response} res - Express response object.
+ * @param {import("express").NextFunction} next - Express next middleware function.
+ * @returns {Promise<void>} Responds with JSON updated product.
+ * @status 200 - Success, returns updated product (unknown fields stripped, id/createdAt/archivedAt immutable).
+ * @status 404 - Product not found or archived.
+ * @status 400 - Validation error (invalid price, duplicate SKU, invalid enum).
+ * @status 500 - Server error (handled by catchAsync/errorHandler).
+ */
+export const updateProduct = catchAsync(async (req, res, next) => {
   const product = productModel.update(req.params.id, req.body);
   if (!product) {
     return res.status(404).json(createResponse(false, null, 'Product not found'));
@@ -40,7 +88,17 @@ export const updateProduct = catchAsync(async (req, res) => {
   res.json(createResponse(true, product));
 });
 
-export const deleteProduct = catchAsync(async (req, res) => {
+/**
+ * DELETE /products/:id - Soft-archive a product.
+ * @param {import("express").Request} req - Express request object (params.id required).
+ * @param {import("express").Response} res - Express response object.
+ * @param {import("express").NextFunction} next - Express next middleware function.
+ * @returns {Promise<void>} Responds with JSON confirmation message.
+ * @status 200 - Success, returns { message: 'Product deleted successfully' }.
+ * @status 404 - Product not found or already archived.
+ * @status 500 - Server error (handled by catchAsync/errorHandler).
+ */
+export const deleteProduct = catchAsync(async (req, res, next) => {
   const deleted = productModel.delete(req.params.id);
   if (!deleted) {
     return res.status(404).json(createResponse(false, null, 'Product not found'));
@@ -48,7 +106,17 @@ export const deleteProduct = catchAsync(async (req, res) => {
   res.json(createResponse(true, { message: 'Product deleted successfully' }));
 });
 
-export const restoreProduct = catchAsync(async (req, res) => {
+/**
+ * DELETE /products/:id/restore - Restore a soft-archived product.
+ * @param {import("express").Request} req - Express request object (params.id required).
+ * @param {import("express").Response} res - Express response object.
+ * @param {import("express").NextFunction} next - Express next middleware function.
+ * @returns {Promise<void>} Responds with JSON restored product.
+ * @status 200 - Success, returns restored product (archivedAt cleared).
+ * @status 404 - Product not found or not archived.
+ * @status 500 - Server error (handled by catchAsync/errorHandler).
+ */
+export const restoreProduct = catchAsync(async (req, res, next) => {
   const product = productModel.restore(req.params.id);
   if (!product) {
     return res.status(404).json(createResponse(false, null, 'Product not found'));

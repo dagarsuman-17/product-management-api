@@ -16,6 +16,8 @@
     "uuid": "^9.0.0"
   },
   "devDependencies": {
+    "@redocly/cli": "^1.0.0",
+    "@stoplight/spectral": "^5.0.0",
     "c8": "^7.10.0",
     "chai": "^4.3.7",
     "mocha": "^8.4.0",
