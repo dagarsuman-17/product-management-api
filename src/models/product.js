@@ -3,7 +3,10 @@ import { v4 as uuidv4 } from 'uuid';
 const VALID_CATEGORIES = ['electronics', 'clothing', 'food', 'books', 'other'];
 const VALID_STATUSES = ['active', 'inactive', 'discontinued'];
 
-const products = new Map();
+// Primary index: id -> product (O(1) findById)
+const productsById = new Map();
+// Secondary index: sku -> product (O(1) findBySku)
+const productsBySku = new Map();
 
 function validateProduct(data, isUpdate = false) {
   const errors = [];
@@ -25,7 +28,7 @@ function validateProduct(data, isUpdate = false) {
   }
 
   if (data.sku !== undefined) {
-    const existingProduct = Array.from(products.values()).find(p => p.sku === data.sku);
+    const existingProduct = productsBySku.get(data.sku);
     if (existingProduct && (!isUpdate || existingProduct.id !== data.id)) {
       errors.push('sku must be unique');
     }
@@ -75,12 +78,22 @@ function createProduct(data) {
     archivedAt: null
   };
 
-  products.set(product.id, product);
+  productsById.set(product.id, product);
+  productsBySku.set(product.sku, product);
   return product;
 }
 
 function findAll(filters = {}) {
-  let result = Array.from(products.values()).filter(p => p.archivedAt === null);
+  // Early exit: if no filters, return all non-archived directly from values()
+  const hasFilters = filters.category || filters.status ||
+                     filters.minPrice !== undefined || filters.maxPrice !== undefined ||
+                     filters.inStock === true || filters.search;
+
+  if (!hasFilters) {
+    return Array.from(productsById.values()).filter(p => p.archivedAt === null);
+  }
+
+  let result = Array.from(productsById.values()).filter(p => p.archivedAt === null);
 
   if (filters.category) {
     result = result.filter(p => p.category === filters.category);
@@ -114,7 +127,7 @@ function findAll(filters = {}) {
 }
 
 function findById(id) {
-  const product = products.get(id);
+  const product = productsById.get(id);
   if (!product || product.archivedAt !== null) {
     return null;
   }
@@ -122,11 +135,15 @@ function findById(id) {
 }
 
 function findBySku(sku) {
-  return Array.from(products.values()).find(p => p.sku === sku) || null;
+  const product = productsBySku.get(sku);
+  if (!product || product.archivedAt !== null) {
+    return null;
+  }
+  return product;
 }
 
 function updateProduct(id, patch) {
-  const product = products.get(id);
+  const product = productsById.get(id);
   if (!product || product.archivedAt !== null) {
     return null;
   }
@@ -136,11 +153,15 @@ function updateProduct(id, patch) {
     throw new Error(errors.join('; '));
   }
 
+  // Handle SKU change: update secondary index
+  const oldSku = product.sku;
+  const newSku = patch.sku ? patch.sku.trim() : oldSku;
+
   const updatedProduct = {
     ...product,
     ...patch,
     name: patch.name ? patch.name.trim() : product.name,
-    sku: patch.sku ? patch.sku.trim() : product.sku,
+    sku: newSku,
     description: patch.description !== undefined ? (patch.description ? patch.description.trim() : '') : product.description,
     category: patch.category !== undefined ? patch.category : product.category,
     price: patch.price !== undefined ? patch.price : product.price,
@@ -148,27 +169,34 @@ function updateProduct(id, patch) {
     status: patch.status !== undefined ? patch.status : product.status
   };
 
-  products.set(id, updatedProduct);
+  productsById.set(id, updatedProduct);
+
+  // Maintain SKU index if SKU changed
+  if (newSku !== oldSku) {
+    productsBySku.delete(oldSku);
+    productsBySku.set(newSku, updatedProduct);
+  }
+
   return updatedProduct;
 }
 
 function deleteProduct(id) {
-  const product = products.get(id);
+  const product = productsById.get(id);
   if (!product || product.archivedAt !== null) {
     return false;
   }
   product.archivedAt = new Date();
-  products.set(id, product);
+  productsById.set(id, product);
   return true;
 }
 
 function restoreProduct(id) {
-  const product = products.get(id);
+  const product = productsById.get(id);
   if (!product || product.archivedAt === null) {
     return null;
   }
   product.archivedAt = null;
-  products.set(id, product);
+  productsById.set(id, product);
   return product;
 }
 
