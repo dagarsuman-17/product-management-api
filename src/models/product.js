@@ -142,31 +142,41 @@ function findBySku(sku) {
   return product;
 }
 
+const ALLOWED_UPDATE_FIELDS = ['name', 'sku', 'description', 'category', 'price', 'stock', 'status'];
+
 function updateProduct(id, patch) {
   const product = productsById.get(id);
   if (!product || product.archivedAt !== null) {
     return null;
   }
 
-  const errors = validateProduct({ ...patch, id }, true);
+  // Allowlist only permitted fields, strip unknown fields
+  const allowedPatch = {};
+  for (const field of ALLOWED_UPDATE_FIELDS) {
+    if (patch[field] !== undefined) {
+      allowedPatch[field] = patch[field];
+    }
+  }
+
+  const errors = validateProduct({ ...allowedPatch, id }, true);
   if (errors.length > 0) {
     throw new Error(errors.join('; '));
   }
 
   // Handle SKU change: update secondary index
   const oldSku = product.sku;
-  const newSku = patch.sku ? patch.sku.trim() : oldSku;
+  const newSku = allowedPatch.sku ? allowedPatch.sku.trim() : oldSku;
 
   const updatedProduct = {
     ...product,
-    ...patch,
-    name: patch.name ? patch.name.trim() : product.name,
+    ...allowedPatch,
+    name: allowedPatch.name ? allowedPatch.name.trim() : product.name,
     sku: newSku,
-    description: patch.description !== undefined ? (patch.description ? patch.description.trim() : '') : product.description,
-    category: patch.category !== undefined ? patch.category : product.category,
-    price: patch.price !== undefined ? patch.price : product.price,
-    stock: patch.stock !== undefined ? patch.stock : product.stock,
-    status: patch.status !== undefined ? patch.status : product.status
+    description: allowedPatch.description !== undefined ? (allowedPatch.description ? allowedPatch.description.trim() : '') : product.description,
+    category: allowedPatch.category !== undefined ? allowedPatch.category : product.category,
+    price: allowedPatch.price !== undefined ? allowedPatch.price : product.price,
+    stock: allowedPatch.stock !== undefined ? allowedPatch.stock : product.stock,
+    status: allowedPatch.status !== undefined ? allowedPatch.status : product.status
   };
 
   productsById.set(id, updatedProduct);
@@ -200,10 +210,16 @@ function restoreProduct(id) {
   return product;
 }
 
+function resetStore() {
+  productsById.clear();
+  productsBySku.clear();
+}
+
 export const productModel = {
   findAll,
   findById,
   findBySku,
+  reset: resetStore,
   create: createProduct,
   update: updateProduct,
   delete: deleteProduct,
