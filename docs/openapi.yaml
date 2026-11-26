@@ -6,9 +6,13 @@ info:
     RESTful Product Management API with full CRUD operations, query filtering,
     soft-delete/archive pattern, input validation, and comprehensive test coverage.
     Products are stored in-memory with dual Map indexes (O(1) lookups by ID and SKU).
+  license:
+    name: Internal
+    url: https://example.com/license
 servers:
   - url: http://localhost:3000
     description: Development server
+security: []
 
 tags:
   - name: Products
@@ -18,7 +22,7 @@ components:
   schemas:
     Product:
       type: object
-      description: Full product object including system-managed fields
+      description: Full product object returned by the API (archivedAt is internal state and never returned)
       required:
         - id
         - name
@@ -29,13 +33,13 @@ components:
         - stock
         - status
         - createdAt
-        - archivedAt
       properties:
         id:
           type: string
           format: uuid
           description: Unique identifier (v4 UUID)
           example: "550e8400-e29b-41d4-a716-446655440000"
+          readOnly: true
         name:
           type: string
           minLength: 1
@@ -43,8 +47,10 @@ components:
           example: "Wireless Headphones"
         sku:
           type: string
-          minLength: 1
-          description: Stock Keeping Unit (unique across all products)
+          minLength: 3
+          maxLength: 20
+          pattern: '^[A-Z0-9-]+$'
+          description: Stock Keeping Unit (unique across all products, uppercase alphanumeric with hyphens, 3-20 characters)
           example: "WH-001"
         description:
           type: string
@@ -77,12 +83,7 @@ components:
           format: date-time
           description: Creation timestamp (ISO 8601)
           example: "2024-01-15T10:30:00.000Z"
-        archivedAt:
-          type: string
-          format: date-time
-          nullable: true
-          description: Archive timestamp (null if active, ISO 8601)
-          example: null
+          readOnly: true
 
     ProductInput:
       type: object
@@ -99,8 +100,10 @@ components:
           example: "Wireless Headphones"
         sku:
           type: string
-          minLength: 1
-          description: Stock Keeping Unit (required, non-empty, unique)
+          minLength: 3
+          maxLength: 20
+          pattern: '^[A-Z0-9-]+$'
+          description: Stock Keeping Unit (required, non-empty, unique, uppercase alphanumeric with hyphens, 3-20 characters)
           example: "WH-001"
         description:
           type: string
@@ -140,8 +143,10 @@ components:
           example: "Wireless Headphones Pro"
         sku:
           type: string
-          minLength: 1
-          description: Stock Keeping Unit (non-empty, unique if changed)
+          minLength: 3
+          maxLength: 20
+          pattern: '^[A-Z0-9-]+$'
+          description: Stock Keeping Unit (non-empty, unique if changed, uppercase alphanumeric with hyphens, 3-20 characters)
           example: "WH-002"
         description:
           type: string
@@ -179,9 +184,10 @@ components:
         products:
           type: array
           minItems: 1
-          description: Array of products to create (all-or-nothing)
+          maxItems: 100
+          description: Array of products to create (all-or-nothing, max 100 products per batch)
           items:
-            $ref: '#/components/schemas/ProductInput'
+            $ref: '#/components/schemas/BulkProductInput'
 
     BulkStatusUpdateRequest:
       type: object
@@ -193,7 +199,8 @@ components:
         ids:
           type: array
           minItems: 1
-          description: Array of product UUIDs to update
+          uniqueItems: true
+          description: Array of product UUIDs to update (no duplicates allowed)
           items:
             type: string
             format: uuid
@@ -205,6 +212,72 @@ components:
           enum: ["active", "inactive", "discontinued"]
           description: New status for all specified products
           example: "inactive"
+
+    BulkProductInput:
+      type: object
+      description: Fields accepted for each product in bulk create (POST /products/bulk) - category and stock are required unlike single create
+      required:
+        - name
+        - sku
+        - price
+        - category
+        - stock
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Product name (required, non-empty)
+          example: "Wireless Headphones"
+        sku:
+          type: string
+          minLength: 3
+          maxLength: 20
+          pattern: '^[A-Z0-9-]+$'
+          description: Stock Keeping Unit (required, non-empty, unique, uppercase alphanumeric with hyphens, 3-20 characters)
+          example: "WH-001"
+        description:
+          type: string
+          description: "Product description (optional, default: '')"
+          example: "Premium wireless headphones"
+        category:
+          type: string
+          enum: ["electronics", "clothing", "food", "books", "other"]
+          description: "Product category (required for bulk create)"
+          example: "electronics"
+        price:
+          type: number
+          format: double
+          exclusiveMinimum: 0
+          multipleOf: 0.01
+          description: Price in dollars (required, positive, max 2 decimal places)
+          example: 199.99
+        stock:
+          type: integer
+          minimum: 0
+          description: "Stock quantity (required for bulk create)"
+          example: 50
+        status:
+          type: string
+          enum: ["active", "inactive", "discontinued"]
+          description: "Product status (optional, default: 'active')"
+          example: "active"
+
+    BulkCreateResponse:
+      type: object
+      description: Response payload for successful bulk create
+      required:
+        - created
+        - products
+      properties:
+        created:
+          type: integer
+          description: Number of products created
+          example: 2
+        products:
+          type: array
+          items:
+            $ref: '#/components/schemas/Product'
+          description: Array of created products
 
     ApiEnvelope:
       type: object
@@ -219,11 +292,11 @@ components:
           description: Whether the request succeeded
         data:
           description: Response payload on success (null on error)
-          nullable: true
         error:
-          type: string
+          type: [string, "null"]
           description: Error message on failure (null on success)
-          nullable: true
+        details:
+          description: Additional error details (e.g., per-item validation errors for bulk operations)
 
     ErrorResponse:
       allOf:
@@ -237,8 +310,7 @@ components:
               type: boolean
               const: false
             data:
-              type: null
-              const: null
+              type: "null"
             error:
               type: string
               minLength: 1
@@ -277,24 +349,24 @@ components:
     minPriceQuery:
       name: minPrice
       in: query
-      description: Minimum price (exclusive, > 0)
+      description: Minimum price (inclusive, >= 0)
       required: false
       schema:
         type: number
         format: double
-        exclusiveMinimum: 0
+        minimum: 0
         multipleOf: 0.01
       example: 10
 
     maxPriceQuery:
       name: maxPrice
       in: query
-      description: Maximum price (exclusive, > 0)
+      description: Maximum price (inclusive, >= 0)
       required: false
       schema:
         type: number
         format: double
-        exclusiveMinimum: 0
+        minimum: 0
         multipleOf: 0.01
       example: 100
 
@@ -306,6 +378,7 @@ components:
       schema:
         type: string
         enum: ['true', 'false']
+        default: 'false'
       example: "true"
 
     searchQuery:
@@ -395,9 +468,6 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/Product'
-                      error:
-                        type: null
-                        const: null
               example:
                 success: true
                 data:
@@ -410,7 +480,6 @@ paths:
                     stock: 50
                     status: "active"
                     createdAt: "2024-01-15T10:30:00.000Z"
-                    archivedAt: null
                 error: null
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -457,9 +526,6 @@ paths:
                         const: true
                       data:
                         $ref: '#/components/schemas/Product'
-                      error:
-                        type: null
-                        const: null
               example:
                 success: true
                 data:
@@ -472,7 +538,6 @@ paths:
                   stock: 50
                   status: "active"
                   createdAt: "2024-01-15T10:30:00.000Z"
-                  archivedAt: null
                 error: null
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -529,42 +594,51 @@ paths:
                         type: boolean
                         const: true
                       data:
-                        type: array
-                        items:
-                          $ref: '#/components/schemas/Product'
-                      error:
-                        type: null
-                        const: null
+                        $ref: '#/components/schemas/BulkCreateResponse'
               example:
                 success: true
                 data:
-                  - id: "550e8400-e29b-41d4-a716-446655440000"
-                    name: "Bulk Item 1"
-                    sku: "BULK-001"
-                    description: ""
-                    category: "electronics"
-                    price: 10.00
-                    stock: 5
-                    status: "active"
-                    createdAt: "2024-01-15T10:30:00.000Z"
-                    archivedAt: null
-                  - id: "550e8400-e29b-41d4-a716-446655440001"
-                    name: "Bulk Item 2"
-                    sku: "BULK-002"
-                    description: ""
-                    category: "clothing"
-                    price: 20.00
-                    stock: 10
-                    status: "active"
-                    createdAt: "2024-01-15T10:30:00.000Z"
-                    archivedAt: null
+                  created: 2
+                  products:
+                    - id: "550e8400-e29b-41d4-a716-446655440000"
+                      name: "Bulk Item 1"
+                      sku: "BULK-001"
+                      description: ""
+                      category: "electronics"
+                      price: 10.00
+                      stock: 5
+                      status: "active"
+                      createdAt: "2024-01-15T10:30:00.000Z"
+                    - id: "550e8400-e29b-41d4-a716-446655440001"
+                      name: "Bulk Item 2"
+                      sku: "BULK-002"
+                      description: ""
+                      category: "clothing"
+                      price: 20.00
+                      stock: 10
+                      status: "active"
+                      createdAt: "2024-01-15T10:30:00.000Z"
                 error: null
         '400':
           $ref: '#/components/responses/BadRequest'
-        '409':
-          $ref: '#/components/responses/Conflict'
         '422':
-          $ref: '#/components/responses/UnprocessableEntity'
+          description: Validation error (invalid product data, duplicate SKU in batch or with existing products)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                data: null
+                error: "Validation failed for one or more products"
+                details:
+                  - index: 0
+                    errors:
+                      - "sku must be unique"
+                  - index: 1
+                    errors:
+                      - "category is required"
+                      - "stock is required"
         '500':
           description: Internal server error
           content:
@@ -609,9 +683,6 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/Product'
-                      error:
-                        type: null
-                        const: null
               example:
                 success: true
                 data:
@@ -624,7 +695,6 @@ paths:
                     stock: 50
                     status: "inactive"
                     createdAt: "2024-01-15T10:30:00.000Z"
-                    archivedAt: null
                   - id: "550e8400-e29b-41d4-a716-446655440001"
                     name: "Cotton T-Shirt"
                     sku: "CT-001"
@@ -634,7 +704,6 @@ paths:
                     stock: 0
                     status: "inactive"
                     createdAt: "2024-01-15T10:30:00.000Z"
-                    archivedAt: null
                 error: null
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -672,9 +741,6 @@ paths:
                         const: true
                       data:
                         $ref: '#/components/schemas/Product'
-                      error:
-                        type: null
-                        const: null
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -720,9 +786,6 @@ paths:
                         const: true
                       data:
                         $ref: '#/components/schemas/Product'
-                      error:
-                        type: null
-                        const: null
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
@@ -768,9 +831,6 @@ paths:
                             type: string
                             example: "Product deleted successfully"
                         required: [message]
-                      error:
-                        type: null
-                        const: null
               example:
                 success: true
                 data:
@@ -811,9 +871,6 @@ paths:
                         const: true
                       data:
                         $ref: '#/components/schemas/Product'
-                      error:
-                        type: null
-                        const: null
         '404':
           $ref: '#/components/responses/NotFound'
         '500':

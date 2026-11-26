@@ -32,8 +32,7 @@ export const validateCreate = [
     .isIn(VALID_CATEGORIES).withMessage(`category must be one of: ${VALID_CATEGORIES.join(', ')}`),
   body('price')
     .exists().withMessage('price is required')
-    .isFloat({ gt: 0 }).withMessage('price must be a positive number')
-    .custom(value => Number.isInteger(value * 100)).withMessage('price must have up to 2 decimal places'),
+    .isFloat({ gt: 0 }).withMessage('price must be a positive number'),
   body('stock')
     .optional()
     .isInt({ min: 0 }).withMessage('stock must be a non-negative integer'),
@@ -61,8 +60,7 @@ export const validateUpdate = [
     .isIn(VALID_CATEGORIES).withMessage(`category must be one of: ${VALID_CATEGORIES.join(', ')}`),
   body('price')
     .optional()
-    .isFloat({ gt: 0 }).withMessage('price must be a positive number')
-    .custom(value => Number.isInteger(value * 100)).withMessage('price must have up to 2 decimal places'),
+    .isFloat({ gt: 0 }).withMessage('price must be a positive number'),
   body('stock')
     .optional()
     .isInt({ min: 0 }).withMessage('stock must be a non-negative integer'),
@@ -81,11 +79,11 @@ export const validateFilters = [
     .isIn(VALID_STATUSES).withMessage(`status must be one of: ${VALID_STATUSES.join(', ')}`),
   query('minPrice')
     .optional()
-    .isFloat({ gt: 0 }).withMessage('minPrice must be a positive number')
+    .isFloat({ gte: 0 }).withMessage('minPrice must be a non-negative number')
     .custom(value => Number.isInteger(parseFloat(value) * 100)).withMessage('minPrice must have up to 2 decimal places'),
   query('maxPrice')
     .optional()
-    .isFloat({ gt: 0 }).withMessage('maxPrice must be a positive number')
+    .isFloat({ gte: 0 }).withMessage('maxPrice must be a non-negative number')
     .custom(value => Number.isInteger(parseFloat(value) * 100)).withMessage('maxPrice must have up to 2 decimal places'),
   query('inStock')
     .optional()
@@ -100,36 +98,8 @@ export const validateFilters = [
 export const validateBulkCreate = [
   body('products')
     .exists().withMessage('products array is required')
-    .isArray({ min: 1, max: MAX_BATCH_SIZE }).withMessage(`products must be an array of 1 to ${MAX_BATCH_SIZE} items`)
-    .custom(products => {
-      const skus = products.map(p => p.sku?.trim()).filter(Boolean);
-      return new Set(skus).size === skus.length;
-    }).withMessage('sku must be unique within batch'),
-  body('products.*.name')
-    .exists().withMessage('name is required')
-    .isString().withMessage('name must be a string')
-    .notEmpty().withMessage('name must be a non-empty string'),
-  body('products.*.sku')
-    .exists().withMessage('sku is required')
-    .isString().withMessage('sku must be a string')
-    .notEmpty().withMessage('sku must be a non-empty string')
-    .matches(SKU_REGEX).withMessage('sku must match format: uppercase alphanumeric with hyphens, 3-20 characters'),
-  body('products.*.category')
-    .exists().withMessage('category is required')
-    .isIn(VALID_CATEGORIES).withMessage(`category must be one of: ${VALID_CATEGORIES.join(', ')}`),
-  body('products.*.price')
-    .exists().withMessage('price is required')
-    .isFloat({ gt: 0 }).withMessage('price must be a positive number')
-    .custom(value => Number.isInteger(value * 100)).withMessage('price must have up to 2 decimal places'),
-  body('products.*.stock')
-    .exists().withMessage('stock is required')
-    .isInt({ min: 0 }).withMessage('stock must be a non-negative integer'),
-  body('products.*.description')
-    .optional()
-    .isString().withMessage('description must be a string'),
-  body('products.*.status')
-    .optional()
-    .isIn(VALID_STATUSES).withMessage(`status must be one of: ${VALID_STATUSES.join(', ')}`),
+    .isArray({ min: 1 }).withMessage('products must be a non-empty array')
+    .custom(products => products.length <= MAX_BATCH_SIZE).withMessage(`batch size exceeds maximum of ${MAX_BATCH_SIZE} products`),
   handleValidationErrors
 ];
 

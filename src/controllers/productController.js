@@ -187,7 +187,6 @@ export const createProductsBulk = catchAsync(async (req, res, next) => {
     res.status(201).json(createResponse(true, { created: sanitized.length, products: sanitized }));
   } catch (err) {
     // Model throws errors with status and details for bulk validation failures
-    console.log('Controller caught error:', { message: err.message, status: err.status, details: err.details });
     if (err.status && err.details) {
       return res.status(err.status).json(createResponse(false, null, err.message, err.details));
     }

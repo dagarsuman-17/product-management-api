@@ -1,4 +1,4 @@
-function createResponse(success, data = null, error = null, details = null) {
+export function createResponse(success, data = null, error = null, details = null) {
   const response = { success, data, error };
   if (details !== null) {
     response.details = details;
@@ -11,7 +11,7 @@ function createResponse(success, data = null, error = null, details = null) {
  * @param {Error} err - The error to classify.
  * @returns {number} HTTP status code.
  */
-function getStatusCode(err) {
+export function getStatusCode(err) {
   const msg = err.message || '';
 
   // Duplicate SKU → 409 Conflict (per OpenAPI spec)

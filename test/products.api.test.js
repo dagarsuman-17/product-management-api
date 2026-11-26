@@ -371,16 +371,18 @@ describe('Products API Integration Tests', () => {
       await request.post('/products/bulk').send({ products: [] }).expect(400);
     });
 
-    it('returns 400 and rejects entire batch when one product is invalid', async () => {
+    it('returns 422 and rejects entire batch when one product is invalid', async () => {
       const res = await request.post('/products/bulk').send({
         products: [
           { name: 'Valid', sku: 'BULK-003', price: 10.00, category: 'electronics', stock: 5 },
           { sku: 'BULK-004', price: 20.00, category: 'electronics', stock: 10 } // missing name
         ]
-      }).expect(400);
+      }).expect(422);
 
       expect(res.body.success).to.be.false;
-      expect(res.body.error).to.include('name is required');
+      expect(res.body.error).to.include('Validation failed');
+      expect(res.body.details).to.be.an('array');
+      expect(res.body.details.some(d => d.errors.some(e => e.includes('name is required')))).to.be.true;
     });
 
     it('rejects entire batch on duplicate SKU within batch', async () => {
@@ -389,10 +391,12 @@ describe('Products API Integration Tests', () => {
           { name: 'Bulk 1', sku: 'BULK-005', price: 10.00, category: 'electronics', stock: 5 },
           { name: 'Bulk 2', sku: 'BULK-005', price: 20.00, category: 'electronics', stock: 10 } // duplicate SKU in batch
         ]
-      }).expect(400);
+      }).expect(422);
 
       expect(res.body.success).to.be.false;
-      expect(res.body.error).to.include('sku must be unique within batch');
+      expect(res.body.error).to.include('Validation failed');
+      expect(res.body.details).to.be.an('array');
+      expect(res.body.details.some(d => d.errors.some(e => e.includes('sku must be unique within batch')))).to.be.true;
     });
 
     it('rejects entire batch on SKU conflict with existing product', async () => {
@@ -425,7 +429,7 @@ describe('Products API Integration Tests', () => {
           { name: 'Valid 2', sku: 'BULK-008', price: 20.00, category: 'electronics', stock: 10 },
           { sku: 'BULK-009', price: 30.00, category: 'electronics', stock: 15 } // invalid - missing name
         ]
-      }).expect(400);
+      }).expect(422);
 
       // Verify no products were created
       const after = await request.get('/products').expect(200);
@@ -442,29 +446,29 @@ describe('Products API Integration Tests', () => {
       expect(res.body.data.products[0]).to.not.have.property('unknownField');
     });
 
-    it('returns 400 for invalid price in batch', async () => {
+    it('returns 422 for invalid price in batch', async () => {
       await request.post('/products/bulk').send({
         products: [
           { name: 'Valid', sku: 'BULK-011', price: 10.00, category: 'electronics', stock: 5 },
           { name: 'Invalid Price', sku: 'BULK-012', price: -5, category: 'electronics', stock: 10 } // negative price
         ]
-      }).expect(400);
+      }).expect(422);
     });
 
-    it('returns 400 for invalid category enum in batch', async () => {
+    it('returns 422 for invalid category enum in batch', async () => {
       await request.post('/products/bulk').send({
         products: [
           { name: 'Bulk', sku: 'BULK-013', price: 10.00, category: 'invalid-category', stock: 5 }
         ]
-      }).expect(400);
+      }).expect(422);
     });
 
-    it('returns 400 for invalid status enum in batch', async () => {
+    it('returns 422 for invalid status enum in batch', async () => {
       await request.post('/products/bulk').send({
         products: [
           { name: 'Bulk', sku: 'BULK-014', price: 10.00, category: 'electronics', stock: 5, status: 'invalid-status' }
         ]
-      }).expect(400);
+      }).expect(422);
     });
 
     it('creates products with default values when optional fields omitted', async () => {
@@ -492,7 +496,7 @@ describe('Products API Integration Tests', () => {
       const res = await request.post('/products/bulk').send({ products }).expect(400);
 
       expect(res.body.success).to.be.false;
-      expect(res.body.error).to.include('products must be an array of 1 to 100 items');
+      expect(res.body.error).to.include('batch size exceeds maximum of 100 products');
     });
   });
 
@@ -647,6 +651,54 @@ describe('Products API Integration Tests', () => {
       const active = await request.get('/products').query({ status: 'active' }).expect(200);
       const updatedIds = inactive.body.data.map(p => p.id);
       expect(active.body.data.some(p => updatedIds.includes(p.id))).to.be.false;
+    });
+  });
+
+  describe('Error Handling', () => {
+    it('returns 400 for invalid JSON payload', async () => {
+      const res = await request
+        .post('/products')
+        .set('Content-Type', 'application/json')
+        .send('{ invalid json')
+        .expect(400);
+
+      expect(res.body.success).to.be.false;
+      expect(res.body.error).to.equal('Invalid JSON payload');
+    });
+
+    it('returns 422 for price with more than 2 decimal places', async () => {
+      const res = await request.post('/products').send({
+        name: 'Test Product',
+        sku: 'TEST-001',
+        price: 10.123, // 3 decimal places
+        category: 'electronics',
+        stock: 5
+      }).expect(422);
+
+      expect(res.body.success).to.be.false;
+      expect(res.body.error).to.include('price must have up to 2 decimal places');
+    });
+
+    it('returns 404 for unknown route', async () => {
+      const res = await request.get('/unknown-route').expect(404);
+
+      expect(res.body.success).to.be.false;
+      expect(res.body.error).to.equal('Route not found');
+    });
+
+    it('returns 422 with details for bulk validation error', async () => {
+      const res = await request.post('/products/bulk').send({
+        products: [
+          { name: 'Valid', sku: 'BULK-ERR-001', price: 10.00, category: 'electronics', stock: 5 },
+          { name: 'Invalid Price', sku: 'BULK-ERR-002', price: -5, category: 'electronics', stock: 10 }
+        ]
+      }).expect(422);
+
+      expect(res.body.success).to.be.false;
+      expect(res.body.error).to.include('Validation failed');
+      expect(res.body.details).to.be.an('array');
+      expect(res.body.details.length).to.be.greaterThan(0);
+      expect(res.body.details[0].errors).to.be.an('array');
     });
   });
 });
