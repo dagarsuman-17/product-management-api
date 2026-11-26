@@ -89,3 +89,29 @@ export const validateFilters = [
     .isString().withMessage('search must be a string'),
   handleValidationErrors
 ];
+
+export const validateBulkCreate = [
+  body('products')
+    .exists().withMessage('products array is required')
+    .isArray({ min: 1 }).withMessage('products must be a non-empty array'),
+  handleValidationErrors
+];
+
+/**
+ * Validates bulk status update request body.
+ * Checks: ids array exists and is non-empty, all IDs are valid UUIDs, no duplicate IDs,
+ * status exists and is a valid enum value.
+ * @returns {Array} Express-validator middleware chain.
+ */
+export const validateBulkStatusUpdate = [
+  body('ids')
+    .exists().withMessage('ids array is required')
+    .isArray({ min: 1 }).withMessage('ids must be a non-empty array')
+    .custom(ids => new Set(ids).size === ids.length).withMessage('ids must not contain duplicates'),
+  body('ids.*')
+    .isUUID().withMessage('each id must be a valid UUID'),
+  body('status')
+    .exists().withMessage('status is required')
+    .isIn(VALID_STATUSES).withMessage(`status must be one of: ${VALID_STATUSES.join(', ')}`),
+  handleValidationErrors
+];

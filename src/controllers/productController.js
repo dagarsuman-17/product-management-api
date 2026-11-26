@@ -2,6 +2,46 @@ import { productModel } from '../models/product.js';
 import { catchAsync } from '../middleware/catchAsync.js';
 
 /**
+ * Strips internal fields from product before returning to API consumers.
+ * archivedAt is internal state and must not appear in API responses (per CLAUDE.md).
+ * @param {Object} product - Product object.
+ * @returns {Object} Product without archivedAt field.
+ */
+function sanitizeProduct(product) {
+  const { archivedAt, ...sanitized } = product;
+  return sanitized;
+}
+
+/**
+ * Sanitizes array of products for API response.
+ * @param {Object[]} products - Array of product objects.
+ * @returns {Object[]} Array of sanitized products.
+ */
+function sanitizeProducts(products) {
+  return products.map(sanitizeProduct);
+}
+
+/**
+ * PATCH /products/bulk-status - Update status for multiple products.
+ * @param {import("express").Request} req - Express request object (body: { ids: string[], status: string }).
+ * @param {import("express").Response} res - Express response object.
+ * @param {import("express").NextFunction} next - Express next middleware function.
+ * @returns {Promise<void>} Responds with JSON array of updated products.
+ * @status 200 - Success, returns array of updated products.
+ * @status 400 - Validation error (invalid status, invalid UUIDs, missing fields).
+ * @status 404 - One or more products not found or archived (all-or-nothing).
+ * @status 500 - Server error (handled by catchAsync/errorHandler).
+ */
+export const updateProductsBulkStatus = catchAsync(async (req, res, next) => {
+  const { ids, status } = req.body;
+  const products = productModel.updateBulkStatus(ids, status);
+  if (!products) {
+    return res.status(404).json(createResponse(false, null, 'Product not found'));
+  }
+  res.json(createResponse(true, sanitizeProducts(products)));
+});
+
+/**
  * Standardized API response format.
  * @param {boolean} success - Whether the request succeeded.
  * @param {*} [data=null] - Response payload on success.
@@ -33,7 +73,7 @@ export const getProducts = catchAsync(async (req, res, next) => {
   };
 
   const products = productModel.findAll(filters);
-  res.json(createResponse(true, products));
+  res.json(createResponse(true, sanitizeProducts(products)));
 });
 
 /**
@@ -51,7 +91,7 @@ export const getProductById = catchAsync(async (req, res, next) => {
   if (!product) {
     return res.status(404).json(createResponse(false, null, 'Product not found'));
   }
-  res.json(createResponse(true, product));
+  res.json(createResponse(true, sanitizeProduct(product)));
 });
 
 /**
@@ -66,7 +106,7 @@ export const getProductById = catchAsync(async (req, res, next) => {
  */
 export const createProduct = catchAsync(async (req, res, next) => {
   const product = productModel.create(req.body);
-  res.status(201).json(createResponse(true, product));
+  res.status(201).json(createResponse(true, sanitizeProduct(product)));
 });
 
 /**
@@ -85,7 +125,7 @@ export const updateProduct = catchAsync(async (req, res, next) => {
   if (!product) {
     return res.status(404).json(createResponse(false, null, 'Product not found'));
   }
-  res.json(createResponse(true, product));
+  res.json(createResponse(true, sanitizeProduct(product)));
 });
 
 /**
@@ -121,5 +161,20 @@ export const restoreProduct = catchAsync(async (req, res, next) => {
   if (!product) {
     return res.status(404).json(createResponse(false, null, 'Product not found'));
   }
-  res.json(createResponse(true, product));
+  res.json(createResponse(true, sanitizeProduct(product)));
+});
+
+/**
+ * POST /products/bulk - Create multiple products atomically.
+ * @param {import("express").Request} req - Express request object (body: { products: ProductInput[] }).
+ * @param {import("express").Response} res - Express response object.
+ * @param {import("express").NextFunction} next - Express next middleware function.
+ * @returns {Promise<void>} Responds with JSON array of created products.
+ * @status 201 - Success, returns array of created products.
+ * @status 400 - Validation error (missing products array, invalid product data, duplicate SKU in batch or with existing).
+ * @status 500 - Server error (handled by catchAsync/errorHandler).
+ */
+export const createProductsBulk = catchAsync(async (req, res, next) => {
+  const products = productModel.createBulk(req.body.products);
+  res.status(201).json(createResponse(true, sanitizeProducts(products)));
 });

@@ -343,4 +343,296 @@ describe('Products API Integration Tests', () => {
       expect(conflictCount).to.equal(1);
     });
   });
+
+  describe('POST /products/bulk', () => {
+    beforeEach(async () => {
+      await cleanup();
+    });
+
+    it('returns 201 with array of created products on success', async () => {
+      const res = await request.post('/products/bulk').send({
+        products: [
+          { name: 'Bulk 1', sku: 'BULK-001', price: 10.00, category: 'electronics', stock: 5 },
+          { name: 'Bulk 2', sku: 'BULK-002', price: 20.00, category: 'clothing', stock: 10 }
+        ]
+      }).expect(201);
+
+      expect(res.body.data).to.be.an('array').with.lengthOf(2);
+      expect(res.body.data[0]).to.have.property('id');
+      expect(res.body.data[0]).to.have.property('createdAt');
+      expect(res.body.data[0].name).to.equal('Bulk 1');
+      expect(res.body.data[0].sku).to.equal('BULK-001');
+      expect(res.body.data[1].name).to.equal('Bulk 2');
+      expect(res.body.data[1].sku).to.equal('BULK-002');
+    });
+
+    it('returns 400 when products array is missing', async () => {
+      await request.post('/products/bulk').send({}).expect(400);
+    });
+
+    it('returns 400 when products array is empty', async () => {
+      await request.post('/products/bulk').send({ products: [] }).expect(400);
+    });
+
+    it('returns 400 and rejects entire batch when one product is invalid', async () => {
+      const res = await request.post('/products/bulk').send({
+        products: [
+          { name: 'Valid', sku: 'BULK-003', price: 10.00 },
+          { sku: 'BULK-004', price: 20.00 } // missing name
+        ]
+      }).expect(400);
+
+      expect(res.body.success).to.be.false;
+      expect(res.body.error).to.include('name is required');
+    });
+
+    it('rejects entire batch on duplicate SKU within batch', async () => {
+      const res = await request.post('/products/bulk').send({
+        products: [
+          { name: 'Bulk 1', sku: 'BULK-005', price: 10.00 },
+          { name: 'Bulk 2', sku: 'BULK-005', price: 20.00 } // duplicate SKU in batch
+        ]
+      }).expect(400);
+
+      expect(res.body.success).to.be.false;
+      expect(res.body.error).to.include('sku must be unique within batch');
+    });
+
+    it('rejects entire batch on SKU conflict with existing product', async () => {
+      // First create a product
+      await request.post('/products').send({ name: 'Existing', sku: 'EXIST-001', price: 10 }).expect(201);
+
+      // Try bulk create with conflicting SKU
+      const res = await request.post('/products/bulk').send({
+        products: [
+          { name: 'Bulk 1', sku: 'BULK-006', price: 10.00 },
+          { name: 'Bulk 2', sku: 'EXIST-001', price: 20.00 } // conflicts with existing
+        ]
+      }).expect(400);
+
+      expect(res.body.success).to.be.false;
+      expect(res.body.error).to.include('sku must be unique');
+    });
+
+    it('atomic rollback: no products created when batch has an error', async () => {
+      // Verify initial count
+      const before = await request.get('/products').expect(200);
+      const initialCount = before.body.data.length;
+
+      // Attempt bulk with one invalid product
+      await request.post('/products/bulk').send({
+        products: [
+          { name: 'Valid 1', sku: 'BULK-007', price: 10.00 },
+          { name: 'Valid 2', sku: 'BULK-008', price: 20.00 },
+          { sku: 'BULK-009', price: 30.00 } // invalid - missing name
+        ]
+      }).expect(400);
+
+      // Verify no products were created
+      const after = await request.get('/products').expect(200);
+      expect(after.body.data.length).to.equal(initialCount);
+    });
+
+    it('strips unknown fields from each product in batch', async () => {
+      const res = await request.post('/products/bulk').send({
+        products: [
+          { name: 'Bulk', sku: 'BULK-010', price: 10.00, unknownField: 'should-be-stripped' }
+        ]
+      }).expect(201);
+
+      expect(res.body.data[0]).to.not.have.property('unknownField');
+    });
+
+    it('returns 400 for invalid price in batch', async () => {
+      await request.post('/products/bulk').send({
+        products: [
+          { name: 'Valid', sku: 'BULK-011', price: 10.00 },
+          { name: 'Invalid Price', sku: 'BULK-012', price: -5 } // negative price
+        ]
+      }).expect(400);
+    });
+
+    it('returns 400 for invalid category enum in batch', async () => {
+      await request.post('/products/bulk').send({
+        products: [
+          { name: 'Bulk', sku: 'BULK-013', price: 10.00, category: 'invalid-category' }
+        ]
+      }).expect(400);
+    });
+
+    it('returns 400 for invalid status enum in batch', async () => {
+      await request.post('/products/bulk').send({
+        products: [
+          { name: 'Bulk', sku: 'BULK-014', price: 10.00, status: 'invalid-status' }
+        ]
+      }).expect(400);
+    });
+
+    it('creates products with default values when optional fields omitted', async () => {
+      const res = await request.post('/products/bulk').send({
+        products: [
+          { name: 'Minimal', sku: 'BULK-015', price: 15.00 }
+        ]
+      }).expect(201);
+
+      expect(res.body.data[0].description).to.equal('');
+      expect(res.body.data[0].category).to.equal('other');
+      expect(res.body.data[0].stock).to.equal(0);
+      expect(res.body.data[0].status).to.equal('active');
+    });
+  });
+
+  describe('PATCH /products/bulk-status', () => {
+    beforeEach(async () => {
+      await cleanup();
+      await seedProducts();
+    });
+
+    it('returns 200 with array of updated products on success', async () => {
+      const all = await request.get('/products').expect(200);
+      const ids = all.body.data.slice(0, 2).map(p => p.id);
+
+      const res = await request.patch('/products/bulk-status').send({
+        ids,
+        status: 'inactive'
+      }).expect(200);
+
+      expect(res.body.data).to.be.an('array').with.lengthOf(2);
+      expect(res.body.data[0].status).to.equal('inactive');
+      expect(res.body.data[1].status).to.equal('inactive');
+      expect(res.body.data[0].id).to.equal(ids[0]);
+      expect(res.body.data[1].id).to.equal(ids[1]);
+    });
+
+    it('returns 400 when ids array is missing', async () => {
+      await request.patch('/products/bulk-status').send({ status: 'inactive' }).expect(400);
+    });
+
+    it('returns 400 when ids array is empty', async () => {
+      await request.patch('/products/bulk-status').send({ ids: [], status: 'inactive' }).expect(400);
+    });
+
+    it('returns 400 when status is missing', async () => {
+      const all = await request.get('/products').expect(200);
+      const ids = all.body.data.slice(0, 2).map(p => p.id);
+
+      await request.patch('/products/bulk-status').send({ ids }).expect(400);
+    });
+
+    it('returns 400 when status is invalid', async () => {
+      const all = await request.get('/products').expect(200);
+      const ids = all.body.data.slice(0, 2).map(p => p.id);
+
+      await request.patch('/products/bulk-status').send({ ids, status: 'invalid' }).expect(400);
+    });
+
+    it('returns 400 when an id is not a valid UUID', async () => {
+      await request.patch('/products/bulk-status').send({
+        ids: ['not-a-uuid', '550e8400-e29b-41d4-a716-446655440000'],
+        status: 'inactive'
+      }).expect(400);
+    });
+
+    it('returns 404 when one product does not exist', async () => {
+      const all = await request.get('/products').expect(200);
+      const ids = [all.body.data[0].id, '00000000-0000-0000-0000-000000000000'];
+
+      const res = await request.patch('/products/bulk-status').send({
+        ids,
+        status: 'inactive'
+      }).expect(404);
+
+      expect(res.body.success).to.be.false;
+      expect(res.body.error).to.equal('Product not found');
+    });
+
+    it('returns 404 when one product is archived', async () => {
+      const all = await request.get('/products').expect(200);
+      const targetId = all.body.data[0].id;
+
+      await request.delete(`/products/${targetId}`).expect(200);
+
+      const ids = [targetId, all.body.data[1].id];
+
+      const res = await request.patch('/products/bulk-status').send({
+        ids,
+        status: 'inactive'
+      }).expect(404);
+
+      expect(res.body.success).to.be.false;
+      expect(res.body.error).to.equal('Product not found');
+    });
+
+    it('all-or-nothing: no products updated when one is not found', async () => {
+      const all = await request.get('/products').expect(200);
+      const validId = all.body.data[0].id;
+      const invalidId = '00000000-0000-0000-0000-000000000000';
+
+      await request.patch('/products/bulk-status').send({
+        ids: [validId, invalidId],
+        status: 'inactive'
+      }).expect(404);
+
+      // Verify the valid product was not updated
+      const check = await request.get(`/products/${validId}`).expect(200);
+      expect(check.body.data.status).to.equal('active');
+    });
+
+    it('all-or-nothing: no products updated when one is archived', async () => {
+      const all = await request.get('/products').expect(200);
+      const validId = all.body.data[1].id;
+      const archivedId = all.body.data[0].id;
+
+      await request.delete(`/products/${archivedId}`).expect(200);
+
+      await request.patch('/products/bulk-status').send({
+        ids: [validId, archivedId],
+        status: 'inactive'
+      }).expect(404);
+
+      // Verify the valid product was not updated
+      const check = await request.get(`/products/${validId}`).expect(200);
+      expect(check.body.data.status).to.equal('active');
+    });
+
+    it('updates status to active', async () => {
+      const all = await request.get('/products').expect(200);
+      const ids = all.body.data.slice(0, 2).map(p => p.id);
+
+      // First set them to inactive
+      await request.patch('/products/bulk-status').send({ ids, status: 'inactive' }).expect(200);
+
+      // Then set them back to active
+      const res = await request.patch('/products/bulk-status').send({ ids, status: 'active' }).expect(200);
+
+      expect(res.body.data[0].status).to.equal('active');
+      expect(res.body.data[1].status).to.equal('active');
+    });
+
+    it('updates status to discontinued', async () => {
+      const all = await request.get('/products').expect(200);
+      const ids = all.body.data.slice(0, 2).map(p => p.id);
+
+      const res = await request.patch('/products/bulk-status').send({ ids, status: 'discontinued' }).expect(200);
+
+      expect(res.body.data[0].status).to.equal('discontinued');
+      expect(res.body.data[1].status).to.equal('discontinued');
+    });
+
+    it('maintains status index after bulk update', async () => {
+      const all = await request.get('/products').expect(200);
+      const ids = all.body.data.slice(0, 2).map(p => p.id);
+
+      await request.patch('/products/bulk-status').send({ ids, status: 'inactive' }).expect(200);
+
+      // Filter by inactive status
+      const inactive = await request.get('/products').query({ status: 'inactive' }).expect(200);
+      expect(inactive.body.data.length).to.be.at.least(2);
+
+      // Filter by active status - should not include updated products
+      const active = await request.get('/products').query({ status: 'active' }).expect(200);
+      const updatedIds = inactive.body.data.map(p => p.id);
+      expect(active.body.data.some(p => updatedIds.includes(p.id))).to.be.false;
+    });
+  });
 });

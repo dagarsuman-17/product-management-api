@@ -190,3 +190,138 @@ describe('productModel.restore()', () => {
     expect(all.some(x => x.id === p.id)).to.be.true;
   });
 });
+
+describe('productModel.findAll() - indexed lookups', () => {
+  beforeEach(() => {
+    productModel.reset();
+  });
+
+  it('filters by category using index', () => {
+    productModel.create({ name: 'Elec1', sku: 'IDX-001', price: 10, category: 'electronics' });
+    productModel.create({ name: 'Elec2', sku: 'IDX-002', price: 20, category: 'electronics' });
+    productModel.create({ name: 'Cloth', sku: 'IDX-003', price: 30, category: 'clothing' });
+    productModel.create({ name: 'Food', sku: 'IDX-004', price: 40, category: 'food' });
+
+    const elec = productModel.findAll({ category: 'electronics' });
+    expect(elec.length).to.equal(2);
+    expect(elec.every(p => p.category === 'electronics')).to.be.true;
+    expect(elec.map(p => p.name).sort()).to.deep.equal(['Elec1', 'Elec2']);
+  });
+
+  it('filters by status using index', () => {
+    productModel.create({ name: 'Active1', sku: 'STA-001', price: 10, status: 'active' });
+    productModel.create({ name: 'Active2', sku: 'STA-002', price: 20, status: 'active' });
+    productModel.create({ name: 'Inactive', sku: 'STA-003', price: 30, status: 'inactive' });
+    productModel.create({ name: 'Discontinued', sku: 'STA-004', price: 40, status: 'discontinued' });
+
+    const active = productModel.findAll({ status: 'active' });
+    expect(active.length).to.equal(2);
+    expect(active.every(p => p.status === 'active')).to.be.true;
+    expect(active.map(p => p.name).sort()).to.deep.equal(['Active1', 'Active2']);
+  });
+
+  it('filters by both category and status using index intersection', () => {
+    productModel.create({ name: 'E-A', sku: 'INT-001', price: 10, category: 'electronics', status: 'active' });
+    productModel.create({ name: 'E-I', sku: 'INT-002', price: 20, category: 'electronics', status: 'inactive' });
+    productModel.create({ name: 'C-A', sku: 'INT-003', price: 30, category: 'clothing', status: 'active' });
+    productModel.create({ name: 'C-I', sku: 'INT-004', price: 40, category: 'clothing', status: 'inactive' });
+
+    const electronicsActive = productModel.findAll({ category: 'electronics', status: 'active' });
+    expect(electronicsActive.length).to.equal(1);
+    expect(electronicsActive[0].name).to.equal('E-A');
+    expect(electronicsActive[0].category).to.equal('electronics');
+    expect(electronicsActive[0].status).to.equal('active');
+  });
+
+  it('returns empty array for non-existent category', () => {
+    productModel.create({ name: 'Test', sku: 'EMP-001', price: 10, category: 'electronics' });
+    const result = productModel.findAll({ category: 'books' });
+    expect(result.length).to.equal(0);
+  });
+
+  it('returns empty array for non-existent status', () => {
+    productModel.create({ name: 'Test', sku: 'EMP-002', price: 10, status: 'active' });
+    const result = productModel.findAll({ status: 'discontinued' });
+    expect(result.length).to.equal(0);
+  });
+});
+
+describe('productModel - index maintenance', () => {
+  beforeEach(() => {
+    productModel.reset();
+  });
+
+  it('create adds product to category and status indexes', () => {
+    const p = productModel.create({ name: 'Test', sku: 'IDX-M-001', price: 10, category: 'electronics', status: 'active' });
+    const elec = productModel.findAll({ category: 'electronics' });
+    const active = productModel.findAll({ status: 'active' });
+    expect(elec.some(x => x.id === p.id)).to.be.true;
+    expect(active.some(x => x.id === p.id)).to.be.true;
+  });
+
+  it('update with category change maintains indexes', () => {
+    const p = productModel.create({ name: 'Test', sku: 'IDX-M-002', price: 10, category: 'electronics', status: 'active' });
+    productModel.update(p.id, { category: 'clothing' });
+
+    const elec = productModel.findAll({ category: 'electronics' });
+    const cloth = productModel.findAll({ category: 'clothing' });
+    expect(elec.some(x => x.id === p.id)).to.be.false;
+    expect(cloth.some(x => x.id === p.id)).to.be.true;
+  });
+
+  it('update with status change maintains indexes', () => {
+    const p = productModel.create({ name: 'Test', sku: 'IDX-M-003', price: 10, category: 'electronics', status: 'active' });
+    productModel.update(p.id, { status: 'inactive' });
+
+    const active = productModel.findAll({ status: 'active' });
+    const inactive = productModel.findAll({ status: 'inactive' });
+    expect(active.some(x => x.id === p.id)).to.be.false;
+    expect(inactive.some(x => x.id === p.id)).to.be.true;
+  });
+
+  it('update with both category and status change maintains indexes', () => {
+    const p = productModel.create({ name: 'Test', sku: 'IDX-M-004', price: 10, category: 'electronics', status: 'active' });
+    productModel.update(p.id, { category: 'clothing', status: 'inactive' });
+
+    const elec = productModel.findAll({ category: 'electronics' });
+    const cloth = productModel.findAll({ category: 'clothing' });
+    const active = productModel.findAll({ status: 'active' });
+    const inactive = productModel.findAll({ status: 'inactive' });
+
+    expect(elec.some(x => x.id === p.id)).to.be.false;
+    expect(cloth.some(x => x.id === p.id)).to.be.true;
+    expect(active.some(x => x.id === p.id)).to.be.false;
+    expect(inactive.some(x => x.id === p.id)).to.be.true;
+  });
+
+  it('archive (delete) removes product from indexes', () => {
+    const p = productModel.create({ name: 'Test', sku: 'IDX-M-005', price: 10, category: 'electronics', status: 'active' });
+    productModel.delete(p.id);
+
+    const elec = productModel.findAll({ category: 'electronics' });
+    const active = productModel.findAll({ status: 'active' });
+    expect(elec.some(x => x.id === p.id)).to.be.false;
+    expect(active.some(x => x.id === p.id)).to.be.false;
+  });
+
+  it('restore adds product back to indexes', () => {
+    const p = productModel.create({ name: 'Test', sku: 'IDX-M-006', price: 10, category: 'electronics', status: 'active' });
+    productModel.delete(p.id);
+    productModel.restore(p.id);
+
+    const elec = productModel.findAll({ category: 'electronics' });
+    const active = productModel.findAll({ status: 'active' });
+    expect(elec.some(x => x.id === p.id)).to.be.true;
+    expect(active.some(x => x.id === p.id)).to.be.true;
+  });
+
+  it('resetStore clears all indexes', () => {
+    productModel.create({ name: 'Test', sku: 'IDX-M-007', price: 10, category: 'electronics', status: 'active' });
+    productModel.reset();
+
+    const elec = productModel.findAll({ category: 'electronics' });
+    const active = productModel.findAll({ status: 'active' });
+    expect(elec.length).to.equal(0);
+    expect(active.length).to.equal(0);
+  });
+});
