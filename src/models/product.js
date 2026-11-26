@@ -2,6 +2,8 @@ import { v4 as uuidv4 } from 'uuid';
 
 const VALID_CATEGORIES = ['electronics', 'clothing', 'food', 'books', 'other'];
 const VALID_STATUSES = ['active', 'inactive', 'discontinued'];
+const SKU_REGEX = /^[A-Z0-9-]{3,20}$/;
+const MAX_BATCH_SIZE = 100;
 
 // Primary index: id -> product (O(1) findById)
 const productsById = new Map();
@@ -39,6 +41,9 @@ function validateProduct(data, isUpdate = false) {
   }
 
   if (data.sku !== undefined) {
+    if (!SKU_REGEX.test(data.sku.trim())) {
+      errors.push('sku must match format: uppercase alphanumeric with hyphens, 3-20 characters');
+    }
     const existingProduct = productsBySku.get(data.sku);
     // SKU must be unique across all products (including archived for create, excluding self for update)
     if (existingProduct && (!isUpdate || existingProduct.id !== data.id)) {
@@ -371,8 +376,9 @@ function resetStore() {
 }
 
 /**
- * Validates an array of product creation data.
+ * Validates an array of product creation data for bulk create.
  * Checks each product individually, plus intra-batch SKU uniqueness.
+ * For bulk create: name, sku, category, price, stock are required.
  * @param {Object[]} products - Array of product creation data.
  * @returns {{ valid: Object[], errors: { index: number, errors: string[] }[] }} Valid products and per-index errors.
  */
@@ -384,6 +390,14 @@ function validateProductsArray(products) {
   for (let i = 0; i < products.length; i++) {
     const product = products[i];
     const productErrors = validateProduct(product);
+
+    // For bulk create, category and stock are required (not optional like single create)
+    if (product.category === undefined) {
+      productErrors.push('category is required');
+    }
+    if (product.stock === undefined) {
+      productErrors.push('stock is required');
+    }
 
     // Check for intra-batch SKU duplicates
     if (product.sku) {
@@ -411,10 +425,21 @@ function validateProductsArray(products) {
  * @param {Object[]} productsData - Array of product creation data.
  * @returns {Object[]} Array of created products with ids and createdAt.
  * @throws {Error} If any product is invalid or SKU conflicts with existing store, with aggregated error message.
+ * @throws {Object} ValidationError with details array for HTTP 422 response.
  */
 function createBulk(productsData) {
   if (!Array.isArray(productsData) || productsData.length === 0) {
-    throw new Error('products must be a non-empty array');
+    const error = new Error('products must be a non-empty array');
+    error.status = 400;
+    error.details = [{ index: null, errors: ['products must be a non-empty array'] }];
+    throw error;
+  }
+
+  if (productsData.length > MAX_BATCH_SIZE) {
+    const error = new Error(`batch size exceeds maximum of ${MAX_BATCH_SIZE} products`);
+    error.status = 400;
+    error.details = [{ index: null, errors: [`batch size exceeds maximum of ${MAX_BATCH_SIZE} products`] }];
+    throw error;
   }
 
   // Validate all products first
@@ -431,8 +456,10 @@ function createBulk(productsData) {
   }
 
   if (errors.length > 0) {
-    const messages = errors.map(e => `product[${e.index}]: ${e.errors.join('; ')}`).join(' | ');
-    throw new Error(messages);
+    const error = new Error('Validation failed for one or more products');
+    error.status = 422;
+    error.details = errors;
+    throw error;
   }
 
   // All valid - commit atomically
@@ -445,9 +472,9 @@ function createBulk(productsData) {
       name: data.name.trim(),
       sku: data.sku,
       description: data.description ? data.description.trim() : '',
-      category: data.category || 'other',
+      category: data.category,
       price: data.price,
-      stock: data.stock || 0,
+      stock: data.stock,
       status: data.status || 'active',
       createdAt: now,
       archivedAt: null
@@ -479,17 +506,21 @@ function createBulk(productsData) {
  * Validates all IDs exist and are not archived before updating any.
  * @param {string[]} ids - Array of product UUIDs.
  * @param {string} status - New status (active, inactive, discontinued).
- * @returns {Object[]|null} Array of updated products if all found and not archived; null if any not found or archived, or validation fails.
- * @throws Never throws; returns null for validation failures.
+ * @returns {Object[]|null} Array of updated products if all found and not archived; null if any not found or archived.
+ * @throws {Error} If validation fails (invalid status, empty ids array).
  */
 function updateProductsBulkStatus(ids, status) {
-  // Validate inputs - return null instead of throwing for consistent error handling
+  // Validate inputs - throw for validation failures
   if (!VALID_STATUSES.includes(status)) {
-    return null;
+    const err = new Error(`status must be one of: ${VALID_STATUSES.join(', ')}`);
+    err.status = 400;
+    throw err;
   }
 
   if (!Array.isArray(ids) || ids.length === 0) {
-    return null;
+    const err = new Error('ids must be a non-empty array');
+    err.status = 400;
+    throw err;
   }
 
   // First pass: verify all products exist and are not archived
@@ -534,6 +565,7 @@ export const productModel = {
   findById,
   findBySku,
   reset: resetStore,
+  clearAll: resetStore,
   create: createProduct,
   createBulk,
   validateProductsArray,

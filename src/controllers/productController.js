@@ -46,10 +46,15 @@ export const updateProductsBulkStatus = catchAsync(async (req, res, next) => {
  * @param {boolean} success - Whether the request succeeded.
  * @param {*} [data=null] - Response payload on success.
  * @param {string} [error=null] - Error message on failure.
- * @returns {{success: boolean, data: *, error: string}} Formatted response object.
+ * @param {*} [details=null] - Additional error details (e.g., per-item validation errors).
+ * @returns {{success: boolean, data: *, error: string, details: *}} Formatted response object.
  */
-function createResponse(success, data = null, error = null) {
-  return { success, data, error };
+function createResponse(success, data = null, error = null, details = null) {
+  const response = { success, data, error };
+  if (details !== null) {
+    response.details = details;
+  }
+  return response;
 }
 
 /**
@@ -69,7 +74,7 @@ export const getProducts = catchAsync(async (req, res, next) => {
     minPrice: req.query.minPrice ? parseFloat(req.query.minPrice) : undefined,
     maxPrice: req.query.maxPrice ? parseFloat(req.query.maxPrice) : undefined,
     inStock: req.query.inStock === 'true',
-    search: req.query.search
+    search: req.query.search?.trim()
   };
 
   const products = productModel.findAll(filters);
@@ -169,12 +174,23 @@ export const restoreProduct = catchAsync(async (req, res, next) => {
  * @param {import("express").Request} req - Express request object (body: { products: ProductInput[] }).
  * @param {import("express").Response} res - Express response object.
  * @param {import("express").NextFunction} next - Express next middleware function.
- * @returns {Promise<void>} Responds with JSON array of created products.
- * @status 201 - Success, returns array of created products.
- * @status 400 - Validation error (missing products array, invalid product data, duplicate SKU in batch or with existing).
+ * @returns {Promise<void>} Responds with JSON object containing created count and products.
+ * @status 201 - Success, returns { created: N, products: [...] }.
+ * @status 400 - Batch size exceeds maximum (100) or empty products array.
+ * @status 422 - Validation error (invalid product data, duplicate SKU in batch or with existing).
  * @status 500 - Server error (handled by catchAsync/errorHandler).
  */
 export const createProductsBulk = catchAsync(async (req, res, next) => {
-  const products = productModel.createBulk(req.body.products);
-  res.status(201).json(createResponse(true, sanitizeProducts(products)));
+  try {
+    const products = productModel.createBulk(req.body.products);
+    const sanitized = sanitizeProducts(products);
+    res.status(201).json(createResponse(true, { created: sanitized.length, products: sanitized }));
+  } catch (err) {
+    // Model throws errors with status and details for bulk validation failures
+    console.log('Controller caught error:', { message: err.message, status: err.status, details: err.details });
+    if (err.status && err.details) {
+      return res.status(err.status).json(createResponse(false, null, err.message, err.details));
+    }
+    throw err; // Re-throw for errorHandler
+  }
 });

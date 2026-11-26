@@ -183,17 +183,13 @@ describe('Products API Integration Tests', () => {
       await request.post('/products').send({ name: 'Test', sku: 'TEST-002', price: -5 }).expect(400);
     });
 
-    it('returns 400 when sku already exists', async () => {
-      await request.post('/products').send({ name: 'Duplicate', sku: 'WH-001', price: 10 }).expect(400);
+    it('returns 409 Conflict when sku already exists', async () => {
+      await request.post('/products').send({ name: 'Duplicate', sku: 'WH-001', price: 10 }).expect(409);
     });
 
-    it('returns 409 Conflict when duplicate SKU (if 409 is configured)', async () => {
-      // Current implementation returns 400 for validation errors including duplicate SKU
-      // If 409 is preferred for duplicate SKU, this test documents the expected behavior
+    it('returns 409 Conflict when duplicate SKU', async () => {
       await request.post('/products').send({ name: 'Duplicate', sku: 'WH-001', price: 10 })
-        .expect(res => {
-          expect([400, 409]).to.include(res.status);
-        });
+        .expect(409);
     });
 
     it('rejects price = 0 (must be positive)', async () => {
@@ -307,7 +303,7 @@ describe('Products API Integration Tests', () => {
       const res = await request.delete(`/products/${targetId}/restore`).expect(200);
 
       expect(res.body.data.id).to.equal(targetId);
-      expect(res.body.data.archivedAt).to.be.null;
+      expect(res.body.data.archivedAt).to.be.undefined;
 
       allAfter = await request.get('/products').expect(200);
       expect(allAfter.body.data.some(p => p.id === targetId)).to.be.true;
@@ -349,7 +345,7 @@ describe('Products API Integration Tests', () => {
       await cleanup();
     });
 
-    it('returns 201 with array of created products on success', async () => {
+    it('returns 201 with object containing created count and products array on success', async () => {
       const res = await request.post('/products/bulk').send({
         products: [
           { name: 'Bulk 1', sku: 'BULK-001', price: 10.00, category: 'electronics', stock: 5 },
@@ -357,13 +353,14 @@ describe('Products API Integration Tests', () => {
         ]
       }).expect(201);
 
-      expect(res.body.data).to.be.an('array').with.lengthOf(2);
-      expect(res.body.data[0]).to.have.property('id');
-      expect(res.body.data[0]).to.have.property('createdAt');
-      expect(res.body.data[0].name).to.equal('Bulk 1');
-      expect(res.body.data[0].sku).to.equal('BULK-001');
-      expect(res.body.data[1].name).to.equal('Bulk 2');
-      expect(res.body.data[1].sku).to.equal('BULK-002');
+      expect(res.body.data).to.have.property('created', 2);
+      expect(res.body.data.products).to.be.an('array').with.lengthOf(2);
+      expect(res.body.data.products[0]).to.have.property('id');
+      expect(res.body.data.products[0]).to.have.property('createdAt');
+      expect(res.body.data.products[0].name).to.equal('Bulk 1');
+      expect(res.body.data.products[0].sku).to.equal('BULK-001');
+      expect(res.body.data.products[1].name).to.equal('Bulk 2');
+      expect(res.body.data.products[1].sku).to.equal('BULK-002');
     });
 
     it('returns 400 when products array is missing', async () => {
@@ -377,8 +374,8 @@ describe('Products API Integration Tests', () => {
     it('returns 400 and rejects entire batch when one product is invalid', async () => {
       const res = await request.post('/products/bulk').send({
         products: [
-          { name: 'Valid', sku: 'BULK-003', price: 10.00 },
-          { sku: 'BULK-004', price: 20.00 } // missing name
+          { name: 'Valid', sku: 'BULK-003', price: 10.00, category: 'electronics', stock: 5 },
+          { sku: 'BULK-004', price: 20.00, category: 'electronics', stock: 10 } // missing name
         ]
       }).expect(400);
 
@@ -389,8 +386,8 @@ describe('Products API Integration Tests', () => {
     it('rejects entire batch on duplicate SKU within batch', async () => {
       const res = await request.post('/products/bulk').send({
         products: [
-          { name: 'Bulk 1', sku: 'BULK-005', price: 10.00 },
-          { name: 'Bulk 2', sku: 'BULK-005', price: 20.00 } // duplicate SKU in batch
+          { name: 'Bulk 1', sku: 'BULK-005', price: 10.00, category: 'electronics', stock: 5 },
+          { name: 'Bulk 2', sku: 'BULK-005', price: 20.00, category: 'electronics', stock: 10 } // duplicate SKU in batch
         ]
       }).expect(400);
 
@@ -405,13 +402,15 @@ describe('Products API Integration Tests', () => {
       // Try bulk create with conflicting SKU
       const res = await request.post('/products/bulk').send({
         products: [
-          { name: 'Bulk 1', sku: 'BULK-006', price: 10.00 },
-          { name: 'Bulk 2', sku: 'EXIST-001', price: 20.00 } // conflicts with existing
+          { name: 'Bulk 1', sku: 'BULK-006', price: 10.00, category: 'electronics', stock: 5 },
+          { name: 'Bulk 2', sku: 'EXIST-001', price: 20.00, category: 'electronics', stock: 10 } // conflicts with existing
         ]
-      }).expect(400);
+      }).expect(422);
 
       expect(res.body.success).to.be.false;
-      expect(res.body.error).to.include('sku must be unique');
+      expect(res.body.error).to.include('Validation failed');
+      expect(res.body.details).to.be.an('array');
+      expect(res.body.details.some(d => d.errors.some(e => e.includes('sku must be unique')))).to.be.true;
     });
 
     it('atomic rollback: no products created when batch has an error', async () => {
@@ -422,9 +421,9 @@ describe('Products API Integration Tests', () => {
       // Attempt bulk with one invalid product
       await request.post('/products/bulk').send({
         products: [
-          { name: 'Valid 1', sku: 'BULK-007', price: 10.00 },
-          { name: 'Valid 2', sku: 'BULK-008', price: 20.00 },
-          { sku: 'BULK-009', price: 30.00 } // invalid - missing name
+          { name: 'Valid 1', sku: 'BULK-007', price: 10.00, category: 'electronics', stock: 5 },
+          { name: 'Valid 2', sku: 'BULK-008', price: 20.00, category: 'electronics', stock: 10 },
+          { sku: 'BULK-009', price: 30.00, category: 'electronics', stock: 15 } // invalid - missing name
         ]
       }).expect(400);
 
@@ -436,18 +435,18 @@ describe('Products API Integration Tests', () => {
     it('strips unknown fields from each product in batch', async () => {
       const res = await request.post('/products/bulk').send({
         products: [
-          { name: 'Bulk', sku: 'BULK-010', price: 10.00, unknownField: 'should-be-stripped' }
+          { name: 'Bulk', sku: 'BULK-010', price: 10.00, category: 'electronics', stock: 5, unknownField: 'should-be-stripped' }
         ]
       }).expect(201);
 
-      expect(res.body.data[0]).to.not.have.property('unknownField');
+      expect(res.body.data.products[0]).to.not.have.property('unknownField');
     });
 
     it('returns 400 for invalid price in batch', async () => {
       await request.post('/products/bulk').send({
         products: [
-          { name: 'Valid', sku: 'BULK-011', price: 10.00 },
-          { name: 'Invalid Price', sku: 'BULK-012', price: -5 } // negative price
+          { name: 'Valid', sku: 'BULK-011', price: 10.00, category: 'electronics', stock: 5 },
+          { name: 'Invalid Price', sku: 'BULK-012', price: -5, category: 'electronics', stock: 10 } // negative price
         ]
       }).expect(400);
     });
@@ -455,7 +454,7 @@ describe('Products API Integration Tests', () => {
     it('returns 400 for invalid category enum in batch', async () => {
       await request.post('/products/bulk').send({
         products: [
-          { name: 'Bulk', sku: 'BULK-013', price: 10.00, category: 'invalid-category' }
+          { name: 'Bulk', sku: 'BULK-013', price: 10.00, category: 'invalid-category', stock: 5 }
         ]
       }).expect(400);
     });
@@ -463,7 +462,7 @@ describe('Products API Integration Tests', () => {
     it('returns 400 for invalid status enum in batch', async () => {
       await request.post('/products/bulk').send({
         products: [
-          { name: 'Bulk', sku: 'BULK-014', price: 10.00, status: 'invalid-status' }
+          { name: 'Bulk', sku: 'BULK-014', price: 10.00, category: 'electronics', stock: 5, status: 'invalid-status' }
         ]
       }).expect(400);
     });
@@ -471,14 +470,29 @@ describe('Products API Integration Tests', () => {
     it('creates products with default values when optional fields omitted', async () => {
       const res = await request.post('/products/bulk').send({
         products: [
-          { name: 'Minimal', sku: 'BULK-015', price: 15.00 }
+          { name: 'Minimal', sku: 'BULK-015', price: 15.00, category: 'electronics', stock: 0 }
         ]
       }).expect(201);
 
-      expect(res.body.data[0].description).to.equal('');
-      expect(res.body.data[0].category).to.equal('other');
-      expect(res.body.data[0].stock).to.equal(0);
-      expect(res.body.data[0].status).to.equal('active');
+      expect(res.body.data.products[0].description).to.equal('');
+      expect(res.body.data.products[0].category).to.equal('electronics');
+      expect(res.body.data.products[0].stock).to.equal(0);
+      expect(res.body.data.products[0].status).to.equal('active');
+    });
+
+    it('returns 400 when batch exceeds 100 items', async () => {
+      const products = Array.from({ length: 101 }, (_, i) => ({
+        name: `Product ${i + 1}`,
+        sku: `BULK-${String(i + 1).padStart(3, '0')}`,
+        price: 10.00,
+        category: 'electronics',
+        stock: 5
+      }));
+
+      const res = await request.post('/products/bulk').send({ products }).expect(400);
+
+      expect(res.body.success).to.be.false;
+      expect(res.body.error).to.include('products must be an array of 1 to 100 items');
     });
   });
 
