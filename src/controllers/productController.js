@@ -2,6 +2,30 @@ import { productModel } from '../models/product.js';
 import { catchAsync } from '../middleware/catchAsync.js';
 
 /**
+ * Product Controller
+ *
+ * Express route handlers for the Product Management API.
+ * All handlers use the standardized response envelope { success, data, error }
+ * and are wrapped with catchAsync for consistent error handling.
+ *
+ * Exports:
+ * - getProducts: GET /products - List products with optional filters
+ * - getProductById: GET /products/:id - Get a single product by UUID
+ * - createProduct: POST /products - Create a new product
+ * - updateProduct: PATCH /products/:id - Partial update of a product
+ * - deleteProduct: DELETE /products/:id - Soft-archive a product
+ * - restoreProduct: DELETE /products/:id/restore - Restore an archived product
+ * - createProductsBulk: POST /products/bulk - Create multiple products atomically
+ * - updateProductsBulkStatus: PATCH /products/bulk-status - Update status for multiple products
+ *
+ * Internal helpers (not exported):
+ * - sanitizeProduct / sanitizeProducts: Strip archivedAt from API responses
+ * - createResponse: Build standardized API response envelope
+ *
+ * @module controllers/productController
+ */
+
+/**
  * Strips internal fields from product before returning to API consumers.
  * archivedAt is internal state and must not appear in API responses (per CLAUDE.md).
  * @param {Object} product - Product object.
